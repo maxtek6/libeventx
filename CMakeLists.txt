@@ -19,7 +19,7 @@ find_package(yyjson CONFIG REQUIRED)
 
 add_library(eventx_common INTERFACE)
 target_include_directories(eventx_common INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(eventx_common INTERFACE libevent::core libevent::extra)
+target_link_libraries(eventx_common INTERFACE libevent::core libevent::extra libevent::pthreads)
 
 add_subdirectory(src)
 

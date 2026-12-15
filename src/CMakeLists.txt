@@ -5,6 +5,8 @@ add_library(eventx_mysql
     STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/mysql.c
     ${CMAKE_CURRENT_SOURCE_DIR}/mysql_pool.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/mysql_win32.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/mysql_posix.c
 )
 
 target_link_libraries(
