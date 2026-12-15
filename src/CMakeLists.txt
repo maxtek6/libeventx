@@ -24,3 +24,15 @@ target_link_libraries(
     PUBLIC eventx_common yyjson::yyjson
     PRIVATE eventx_internal_headers
 )
+
+
+add_library(eventx_ares
+    STATIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/evares.c
+)
+
+target_link_libraries(
+    eventx_ares
+    PUBLIC eventx_common c-ares::cares
+    PRIVATE eventx_internal_headers
+)

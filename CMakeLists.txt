@@ -11,6 +11,10 @@ set(CMAKE_TOOLCHAIN_FILE "${VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake" CACHE 
 
 project(libeventx)
 
+set(CMAKE_C_FLAGS_PROFILE "-O2 -g -fno-omit-frame-pointer" CACHE STRING "" FORCE)
+set(CMAKE_CXX_FLAGS_PROFILE "-O2 -g -fno-omit-frame-pointer" CACHE STRING "" FORCE)
+set(CMAKE_EXE_LINKER_FLAGS_PROFILE "" CACHE STRING "" FORCE)
+
 find_package(Libevent CONFIG REQUIRED)
 find_package(c-ares CONFIG REQUIRED)
 find_package(rabbitmq-c CONFIG REQUIRED)
