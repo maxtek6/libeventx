@@ -119,8 +119,9 @@ static void on_request(struct httplog_server *server, struct httplog_req *req, v
     evmysql_pool_query(pool, httplog_server_get_base(server), NULL, buffer, strlen(buffer), on_query, req);
 }
 
-static void on_signal(evutil_socket_t /*sig*/, short /*events*/, void *arg)
+static void on_signal(evutil_socket_t sig, short /*events*/, void *arg)
 {
+    fprintf(stderr, "Signal %d received, shutting down...\n", sig);
     struct event_base *base = (struct event_base *)arg;
     event_base_loopbreak(base);
 }

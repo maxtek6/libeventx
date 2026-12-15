@@ -270,7 +270,6 @@ void evmysql_pool_query(
     struct evmysql_node *node = _evmysql_node_list_pop(&pool->free_nodes);
     if (node)
     {
-        fprintf(stderr, "evmysql_pool_query: node acquired\n");
         node->cb = cb;
         node->arg = arg;
         node->_meta._alloc.pool = pool;

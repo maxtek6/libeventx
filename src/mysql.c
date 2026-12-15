@@ -6,7 +6,6 @@ static void _evmysql_query_step(struct evmysql *c, struct event_base *base, int 
 static void _evmysql_store_step(struct evmysql *c);
 static void _evmysql_submit_io(struct evmysql *c, struct event_base *base);
 static void _evmysql_event_cb(evutil_socket_t fd, short what, void *arg);
-static void _evmysql_invoke(struct evmysql *ev);
 
 struct evmysql *evmysql_new()
 {
@@ -71,7 +70,6 @@ const char *evmysql_get_error(struct evmysql *ev)
 
 void _evmysql_query_step(struct evmysql *ev, struct event_base *base, int err)
 {
-    fprintf(stderr, "_evmysql_query_step\n");
     if (ev->status != 0)
     {
         _evmysql_submit_io(ev, base);
@@ -114,7 +112,6 @@ void _evmysql_store_step(struct evmysql *ev)
 
 void _evmysql_submit_io(struct evmysql *ev, struct event_base *base)
 {
-    fprintf(stderr, "_evmysql_submit_io\n");
     short events = 0;
     events |= (ev->status & MYSQL_WAIT_READ) ? EV_READ : 0;
     events |= (ev->status & MYSQL_WAIT_WRITE) ? EV_WRITE : 0;
@@ -133,7 +130,6 @@ void _evmysql_submit_io(struct evmysql *ev, struct event_base *base)
 
 void _evmysql_event_cb(evutil_socket_t /*fd*/, short what, void *arg)
 {
-    fprintf(stderr, "_evmysql_event_cb\n");
     struct evmysql *c = (struct evmysql *)arg;
     int wait_status = 0;
 
@@ -151,15 +147,5 @@ void _evmysql_event_cb(evutil_socket_t /*fd*/, short what, void *arg)
         c->result = NULL;
         c->status = mysql_store_result_cont(&c->result, c->handle, wait_status);
         _evmysql_store_step(c);
-    }
-}
-
-void _evmysql_invoke(struct evmysql *ev)
-{
-    ev->cb(ev, ev->arg);
-    if (ev->result)
-    {
-        mysql_free_result(ev->result);
-        ev->result = NULL;
     }
 }

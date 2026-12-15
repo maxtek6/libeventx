@@ -40,12 +40,6 @@ typedef void (*evmysql_pool_cb)(struct evmysql_pool *pool, struct evmysql *ev, v
 
 /**
  * @brief Create a new evmysql query event.
- * @param base The libevent event base. This is optional
- * @param handle The MySQL connection handle.
- * @param cb The callback function to handle query results.
- * @param arg User-defined argument passed to the callback.
- * @return A pointer to the newly created evmysql query event, or NULL on failure.
- * @note Both the base and the handle are owned by the caller.
  */
 struct evmysql *evmysql_new();
 
@@ -56,6 +50,7 @@ struct evmysql *evmysql_new();
  * @param handle The MySQL connection handle.
  * @param cb The callback function to handle query results.
  * @param arg User-defined argument passed to the callback.
+ * @note The caller owns the MYSQL handle.
  */
 void evmysql_query(
     struct evmysql *ev, 
@@ -68,8 +63,6 @@ void evmysql_query(
 
 /**
  * @brief Free an evmysql query event.
- * @param ev The evmysql query event to free.
- * @note This is only needed for evmysql query events created with evmysql_new().
  */
 void evmysql_free(struct evmysql *ev);
 
