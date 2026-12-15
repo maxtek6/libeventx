@@ -1,32 +1,11 @@
 #ifndef MYSQL_INTERNAL_H
 #define MYSQL_INTERNAL_H
 
-#include <eventx/mysql.h>
+#include <stdint.h>
 
-#include <event2/event_struct.h>
-
-#include <stdlib.h>
-
-enum evmysql_state {
-    EVMYSQL_STATE_IDLE,
-    EVMYSQL_STATE_CONNECT,
-    EVMYSQL_STATE_QUERY,
-    EVMYSQL_STATE_RESULT
-};
-
-struct evmysql 
-{
-    struct event_base *base;
-    MYSQL *handle;
-    enum evmysql_state state;
-    int query_status;
-    struct event ev;
-
-    evmysql_connect_cb connect_cb;
-    evmysql_query_cb query_cb;
-    void *arg;
-};
-
-
+uintptr_t evmysql_mutex_new();
+void evmysql_mutex_free(uintptr_t lock);
+void evmysql_mutex_lock(uintptr_t lock);
+void evmysql_mutex_unlock(uintptr_t lock);
 
 #endif // MYSQL_INTERNAL_H

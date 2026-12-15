@@ -11,50 +11,222 @@ struct httplog_client
 
 struct httplog_server
 {
+    struct event_base *base;
     struct evhttp *http;
-    struct httplog_service service;
+    httplog_server_cb cb;
     void *arg;
 };
 
-struct httplog_res
+struct httplog_req
 {
-    struct evhttp_request *req;
-    yyjson_mut_doc *body;
-    yyjson_mut_val *root;
+    char buf[256];
+    struct evhttp_request *http_req;
+    enum httplog_cmd_type cmd;
+    const char *id;
+    yyjson_doc *input_doc;
+    yyjson_val *input_root;
+    yyjson_mut_doc *output_doc;
+    yyjson_mut_val *output_root;
 };
 
-static void httplog_client_req_cb(struct evhttp_request *req, void *arg)
+static struct httplog_req *_httplog_req_list(struct evhttp_request *http_req)
+{
+    struct httplog_req *req = calloc(1, sizeof(struct httplog_req));
+    req->http_req = http_req;
+    req->cmd = HTTPLOG_REQ_LIST;
+    req->id = NULL;
+    req->input_doc = NULL;
+    req->output_doc = yyjson_mut_doc_new(NULL);
+    req->output_root = yyjson_mut_arr(req->output_doc);
+    yyjson_mut_doc_set_root(req->output_doc, req->output_root);
+    return req;
+}
+
+static struct httplog_req *_httplog_req_create(struct evhttp_request *http_req)
+{
+    struct httplog_req *req = calloc(1, sizeof(struct httplog_req));
+    req->http_req = http_req;
+    req->cmd = HTTPLOG_REQ_CREATE;
+    req->id = NULL;
+    req->input_doc = evbuffer_yyjson_read(evhttp_request_get_input_buffer(http_req), 0, NULL, NULL);
+    req->input_root = yyjson_doc_get_root(req->input_doc);
+    req->output_doc = yyjson_mut_doc_new(NULL);
+    req->output_root = yyjson_mut_obj(req->output_doc);
+    yyjson_mut_doc_set_root(req->output_doc, req->output_root);
+    return req;
+}
+
+static struct httplog_req *_httplog_req_read(struct evhttp_request *http_req, const char *id)
+{
+    struct httplog_req *req = calloc(1, sizeof(struct httplog_req));
+    req->http_req = http_req;
+    req->cmd = HTTPLOG_REQ_READ;
+    req->id = id;
+    req->input_doc = NULL;
+    req->output_doc = yyjson_mut_doc_new(NULL);
+    req->output_root = yyjson_mut_obj(req->output_doc);
+    yyjson_mut_doc_set_root(req->output_doc, req->output_root);
+    return req;
+}
+
+static struct httplog_req *_httplog_req_delete(struct evhttp_request *http_req, const char *id)
+{
+    struct httplog_req *req = calloc(1, sizeof(struct httplog_req));
+    req->http_req = http_req;
+    req->cmd = HTTPLOG_REQ_DELETE;
+    req->id = id;
+    req->input_doc = NULL;
+    req->output_doc = NULL;
+    return req;
+}
+
+static void _httplog_req_free(struct httplog_req *req)
+{
+    if (req->input_doc)
+        yyjson_doc_free(req->input_doc);
+    if (req->output_doc)
+        yyjson_mut_doc_free(req->output_doc);
+    free(req);
+}
+
+static void _httplog_client_req_cb(struct evhttp_request *http_req, void *arg)
 {
     struct httplog_client *client = (struct httplog_client *)arg;
-    const char *body = NULL;
-    size_t len = 0;
-    int status = evhttp_request_get_response_code(req);
-    if (status == HTTP_OK)
+    int status = evhttp_request_get_response_code(http_req);
+    const char *body;
+    size_t size;
+    if (status == 200)
     {
-        struct evbuffer *buffer = evhttp_request_get_input_buffer(req);
-        if (evbuffer_get_length(buffer) > 0)
+        struct evbuffer *buffer = evhttp_request_get_input_buffer(http_req);
+        size = evbuffer_get_length(buffer);
+        if (size > 0)
+            body = (const char *)evbuffer_pullup(buffer, size);
+        else
+        {    
+            body = "(empty response body)";
+            size = strlen(body);
+        }    
+    }
+    else
+    {
+        body = evhttp_request_get_response_code_line(http_req);
+        size = strlen(body);
+    }
+
+    client->cb(status, body, size, client->arg);
+}
+
+static void _httplog_server_req_cb(struct evhttp_request *http_req, void *arg)
+{
+    struct httplog_server *server = (struct httplog_server *)arg;
+    const char *path = evhttp_uri_get_path(evhttp_request_get_evhttp_uri(http_req));
+    enum evhttp_cmd_type method = evhttp_request_get_command(http_req);
+    if (strcmp(path, "/logs") == 0 && strlen(path) == 5)
+    {
+        if (method == EVHTTP_REQ_GET)
         {
-            body = (const char *)evbuffer_pullup(buffer, -1);
-            len = evbuffer_get_length(buffer);
+            struct httplog_req *req = _httplog_req_list(http_req);
+            server->cb(server, req, server->arg);
+        }
+        else if (method == EVHTTP_REQ_POST)
+        {
+            struct httplog_req *req = _httplog_req_create(http_req);
+            server->cb(server, req, server->arg);
         }
         else
         {
-            body = "(empty body)";
-            len = strlen(body);
+            evhttp_send_error(http_req, HTTP_BADMETHOD, NULL);
+        }
+    }
+    else if (strncmp(path, "/logs/", 6) == 0 && strlen(path) > 6)
+    {
+        char buffer[20];
+        sscanf(path, "/logs/%19s", buffer);
+        if (method == EVHTTP_REQ_GET)
+        {
+            struct httplog_req *req = _httplog_req_read(http_req, buffer);
+            server->cb(server, req, server->arg);
+        }
+        else if (method == EVHTTP_REQ_DELETE)
+        {
+            struct httplog_req *req = _httplog_req_delete(http_req, buffer);
+            server->cb(server, req, server->arg);
+        }
+        else
+        {
+            evhttp_send_error(http_req, HTTP_BADMETHOD, NULL);
         }
     }
     else
     {
-        body = evhttp_request_get_response_code_line(req);
-        len = strlen(body);
+        evhttp_send_error(http_req, HTTP_BADREQUEST, NULL);
     }
-    client->cb(client, status, body, len, client->arg);
+}
+
+// server side request functions
+enum httplog_cmd_type httplog_req_get_command(struct httplog_req *req)
+{
+    return req->cmd;
+}
+
+const char *httplog_req_get_id(struct httplog_req *req)
+{
+    return req->id;
+}
+
+const char *httplog_req_get_content(struct httplog_req *req)
+{
+    const char *result = NULL;
+    if (req->cmd == HTTPLOG_REQ_CREATE)
+        result = yyjson_get_str(yyjson_obj_get(req->input_root, "content"));
+    return result;
+}
+
+void httplog_req_add_id(struct httplog_req *req, const char *id)
+{
+    if (req->cmd == HTTPLOG_REQ_LIST)
+        yyjson_mut_arr_add_str(req->output_doc, req->output_root, id);
+}
+
+void httplog_req_set_id(struct httplog_req *req, const char *id)
+{
+    if (req->cmd == HTTPLOG_REQ_CREATE)
+        yyjson_mut_obj_add_str(req->output_doc, req->output_root, "id", id);
+}
+
+void httplog_req_set_content(struct httplog_req *req, const char *content)
+{
+    if (req->cmd == HTTPLOG_REQ_READ)
+        yyjson_mut_obj_add_str(req->output_doc, req->output_root, "content", content);
+}
+
+void httplog_req_reply(struct httplog_req *req, int status)
+{
+    if (status == 200)
+    {
+        struct evbuffer *buf = NULL;
+        if (req->cmd != HTTPLOG_REQ_DELETE)
+        {
+            buf = evhttp_request_get_output_buffer(req->http_req);
+            evbuffer_yyjson_mut_write(buf, req->output_doc, 0, NULL, NULL);
+        }
+        evhttp_send_reply(req->http_req, status, "OK", buf);
+    }
+    else
+    {
+        evhttp_send_error(req->http_req, status, NULL);
+    }
+    _httplog_req_free(req);
+}
+
+char *httplog_req_get_buffer(struct httplog_req *req)
+{
+    return &req->buf[0];
 }
 
 struct httplog_client *httplog_client_new(
     struct event_base *base,
-    const char *host,
-    short port,
+    const char *host, short port,
     httplog_client_cb cb,
     void *arg)
 {
@@ -71,142 +243,67 @@ void httplog_client_free(struct httplog_client *client)
     free(client);
 }
 
-void httplog_list(struct httplog_client *client)
+void httplog_client_list(struct httplog_client *client)
 {
-    struct evhttp_request *req = evhttp_request_new(httplog_client_req_cb, client);
+    struct evhttp_request *req = evhttp_request_new(_httplog_client_req_cb, client);
     evhttp_make_request(client->conn, req, EVHTTP_REQ_GET, "/logs");
 }
 
-void httplog_create(struct httplog_client *client, const char *content)
+void httplog_client_create(struct httplog_client *client, const char *content)
 {
-    struct evhttp_request *req = evhttp_request_new(httplog_client_req_cb, client);
+    struct evhttp_request *req = evhttp_request_new(_httplog_client_req_cb, client);
     yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *root = yyjson_mut_obj(doc);
     yyjson_mut_obj_add_str(doc, root, "content", content);
-    yyjson_mut_doc_set_root(doc, root);
     evbuffer_yyjson_mut_write(evhttp_request_get_output_buffer(req), doc, 0, NULL, NULL);
     evhttp_make_request(client->conn, req, EVHTTP_REQ_POST, "/logs");
+    yyjson_mut_doc_free(doc);
 }
 
-void httplog_read(struct httplog_client *client, const char *id)
+void httplog_client_read(struct httplog_client *client,  const char *id)
 {
     char buffer[32];
-    snprintf(buffer, sizeof(buffer), "/logs/%s", id);
-    struct evhttp_request *req = evhttp_request_new(httplog_client_req_cb, client);
+    sprintf(buffer, "/logs/%s", id);
+    struct evhttp_request *req = evhttp_request_new(_httplog_client_req_cb, client);
     evhttp_make_request(client->conn, req, EVHTTP_REQ_GET, buffer);
 }
 
-void httplog_delete(struct httplog_client *client, const char *id)
+void httplog_client_delete(struct httplog_client *client, const char *id)
 {
     char buffer[32];
-    snprintf(buffer, sizeof(buffer), "/logs/%s", id);
-    struct evhttp_request *req = evhttp_request_new(httplog_client_req_cb, client);
+    sprintf(buffer, "/logs/%s", id);
+    struct evhttp_request *req = evhttp_request_new(_httplog_client_req_cb, client);
     evhttp_make_request(client->conn, req, EVHTTP_REQ_DELETE, buffer);
 }
 
-static void httplog_server_req_cb(struct evhttp_request *req, void *arg)
-{
-    struct httplog_server *server = (struct httplog_server *)arg;
-    struct httplog_res *res = malloc(sizeof(struct httplog_res));
-    res->req = req;
-    res->body = yyjson_mut_doc_new(NULL);
-    res->root = NULL;
-    enum evhttp_cmd_type method = evhttp_request_get_command(req);
-    const char *path = evhttp_uri_get_path(evhttp_request_get_evhttp_uri(req));
-    if (strcmp(path, "/logs") == 0 && strlen(path) == 5)
-    {
-        if (method == EVHTTP_REQ_GET)
-        {
-            res->root = yyjson_mut_arr(res->body);
-            yyjson_mut_doc_set_root(res->body, res->root);
-            server->service.handle_list(res, server->arg);
-        }
-        else if (method == EVHTTP_REQ_POST)
-        {
-            yyjson_doc *doc = evbuffer_yyjson_read(evhttp_request_get_input_buffer(req), 0, NULL, NULL);
-            yyjson_val *root = yyjson_doc_get_root(doc);
-            const char *content = yyjson_get_str(yyjson_obj_get(root, "content"));
-            res->root = yyjson_mut_obj(res->body);
-            server->service.handle_create(res,  content, server->arg);
-            yyjson_doc_free(doc);
-        }
-        else
-        {
-            httplog_res_send(res, HTTP_BADMETHOD); // Method Not Allowed
-        }
-    }
-    else if (strncmp(path, "/logs/", 6) == 0 && strlen(path) > 6)
-    {
-        if (method == EVHTTP_REQ_GET)
-        {
-            res->root = yyjson_mut_obj(res->body);
-            yyjson_mut_doc_set_root(res->body, res->root);
-            server->service.handle_read(res, path + 6, server->arg);
-        }
-        else if (method == EVHTTP_REQ_DELETE)
-        {
-            server->service.handle_delete(res, path + 6, server->arg);
-        }
-        else
-        {
-            httplog_res_send(res, HTTP_BADMETHOD); // Method Not Allowed
-        }
-    }
-    else
-    {
-        httplog_res_send(res, HTTP_BADREQUEST); // Invalid request
-    }
-
-}
 
 struct httplog_server *httplog_server_new(
     struct event_base *base,
-    const char *host, short port, 
-    const struct httplog_service *service, 
-    void *arg)
+    const char *host, short port)
 {
     struct httplog_server *server = malloc(sizeof(struct httplog_server));
     server->http = evhttp_new(base);
+    server->base = base;
+    server->cb = NULL;
+    server->arg = NULL;
     evhttp_bind_socket(server->http, host, port);
-    memcpy(&server->service, service, sizeof(struct httplog_service));
-    evhttp_set_gencb(server->http, httplog_server_req_cb, server);
-    server->arg = arg;
     return server;
 }
+
 
 void httplog_server_free(struct httplog_server *server)
 {
     evhttp_free(server->http);
     free(server);
 }
-
-void httplog_res_add_id(struct httplog_res *res, const char *id)
+struct event_base *httplog_server_get_base(struct httplog_server *server)
 {
-    if (res->root)
-        yyjson_mut_arr_add_str(res->body, res->root, id);
+    return server->base;
 }
 
-void httplog_res_set_id(struct httplog_res *res, const char *id)
+void httplog_server_set_cb(struct httplog_server *server, httplog_server_cb cb, void *arg)
 {
-    if (res->root)
-        yyjson_mut_obj_add_str(res->body, res->root, "id", id);
-}
-
-void httplog_res_set_content(struct httplog_res *res, const char *content)
-{
-    if (res->root)
-        yyjson_mut_obj_add_str(res->body, res->root, "content", content);
-}
-
-void httplog_res_send(struct httplog_res *res, int status)
-{
-    if (status == 200)
-    {
-        if (res->root)
-            evbuffer_yyjson_mut_write(evhttp_request_get_output_buffer(res->req), res->body, 0, NULL, NULL);
-    }
-    evhttp_send_reply(res->req, status, NULL, NULL);
-    if (res->body)
-        yyjson_mut_doc_free(res->body);
-    free(res);
+    server->cb = cb;
+    server->arg = arg;
+    evhttp_set_gencb(server->http, _httplog_server_req_cb, server);
 }

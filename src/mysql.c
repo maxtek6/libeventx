@@ -1,166 +1,165 @@
-#include <mysql_internal.h>
+#include <eventx/mysql_struct.h>
+#include <eventx/mysql.h>
+#include <stdlib.h>
 
-static void _evmysql_connect_step(struct evmysql *c, int status, MYSQL *ret);
-static void _evmysql_query_step(struct evmysql *c, int status, int err);
-static void _evmysql_store_step(struct evmysql *c, int status, MYSQL_RES *res);
-static void _evmysql_submit_io(struct evmysql *c, int status);
+static void _evmysql_query_step(struct evmysql *c, struct event_base *base, int err);
+static void _evmysql_store_step(struct evmysql *c);
+static void _evmysql_submit_io(struct evmysql *c, struct event_base *base);
 static void _evmysql_event_cb(evutil_socket_t fd, short what, void *arg);
+static void _evmysql_invoke(struct evmysql *ev);
 
-struct evmysql *evmysql_new(struct event_base *base, const struct evmysql_config *config)
+struct evmysql *evmysql_new()
 {
     struct evmysql *c = calloc(1, sizeof(struct evmysql));
-    c->base = base;
-    c->handle = mysql_init(NULL);
-    c->state = EVMYSQL_STATE_IDLE;
-    mysql_options(c->handle, MYSQL_OPT_NONBLOCK, NULL);
-    if (config)
-    {
-        mysql_options(c->handle, MYSQL_OPT_CONNECT_TIMEOUT, &config->connect_timeout);
-        mysql_options(c->handle, MYSQL_OPT_READ_TIMEOUT, &config->read_timeout);
-        mysql_options(c->handle, MYSQL_OPT_WRITE_TIMEOUT, &config->write_timeout);
-    }
     return c;
 }
 
-void evmysql_free(struct evmysql *client)
+void evmysql_query(
+    struct evmysql *ev, 
+    struct event_base *base, 
+    MYSQL *handle, 
+    const char *sql,
+    size_t len,
+    evmysql_cb cb, 
+    void *arg)
 {
-    event_del(&client->ev);
-    if (client->handle) {
-        mysql_close(client->handle);
-    }
-    free(client);
+    ev->state = EVMYSQL_STATE_QUERY;
+    ev->handle = handle;
+    ev->cb = cb;
+    ev->arg = arg;
+    int err = 0;
+    ev->status = mysql_real_query_start(&err, handle, sql, len);
+    _evmysql_query_step(ev, base, err);
 }
 
-void evmysql_connect(struct evmysql *client, const char *host, unsigned int port,
-                     const char *user, const char *pass, const char *db, evmysql_connect_cb cb, void *arg)
+void evmysql_free(struct evmysql *ev)
 {
-    client->connect_cb = cb;
-    client->arg = arg;
-    MYSQL *ret;
-    int status = mysql_real_connect_start(&ret, client->handle, host, user, pass, db, port, NULL, 0);
-    _evmysql_connect_step(client, status, ret);
+    event_del(&ev->ev);
+    free(ev);
 }
 
-void evmysql_query(struct evmysql *client, const char *sql, 
-                   size_t len, evmysql_query_cb cb, void *arg)
+struct event_base *evmysql_get_base(struct evmysql *ev)
 {
-    int err;
-    client->query_cb = cb;
-    client->arg = arg;
-    client->query_status = mysql_real_query_start(&err, client->handle, sql, len);
-    _evmysql_query_step(client, client->query_status, err);
+    return ev->ev.ev_base;
 }
 
-struct event_base *evmysql_get_base(struct evmysql *client)
+MYSQL *evmysql_get_handle(struct evmysql *ev)
 {
-    return client->base;
+    return ev->handle;
 }
 
-MYSQL *evmysql_get_handle(struct evmysql *client)
+MYSQL_RES *evmysql_get_result(struct evmysql *ev)
 {
-    return client->handle;
+    return ev->result;
 }
 
-void _evmysql_connect_step(struct evmysql *c, int status, MYSQL *ret)
+MYSQL_RES *evmysql_own_result(struct evmysql *ev)
 {
-    if (status != 0)
+    MYSQL_RES *res = ev->result;
+    ev->result = NULL;
+    return res;
+}
+
+const char *evmysql_get_error(struct evmysql *ev)
+{
+    const char *result = NULL;
+    int err = mysql_errno(ev->handle);
+    if (err != 0)
+        result = mysql_error(ev->handle);
+    return result;
+}
+
+void _evmysql_query_step(struct evmysql *ev, struct event_base *base, int err)
+{
+    fprintf(stderr, "_evmysql_query_step\n");
+    if (ev->status != 0)
     {
-        c->state = EVMYSQL_STATE_CONNECT;
-        _evmysql_submit_io(c, status);
-    }
-    else
-    {
-        c->state = EVMYSQL_STATE_IDLE;
-        if (ret)
-        {
-            c->connect_cb(c, 0, c->arg);
-        }
-        else
-        {
-            c->connect_cb(c, mysql_errno(c->handle), c->arg);
-        }
-    }
-}
-
-void _evmysql_query_step(struct evmysql *c, int status, int err)
-{
-    if (status != 0)
-    {
-        c->state = EVMYSQL_STATE_QUERY;
-        _evmysql_submit_io(c, status);
+        _evmysql_submit_io(ev, base);
     }
     else
     {
         if (err != 0)
         {
-            c->state = EVMYSQL_STATE_IDLE;
-            c->query_cb(c, NULL, mysql_errno(c->handle), c->arg);
+            ev->state = EVMYSQL_STATE_IDLE;
+            ev->cb(ev, ev->arg);
         }
         else
         {
-            MYSQL_RES *res;
-            int status = mysql_store_result_start(&res, c->handle);
-            _evmysql_store_step(c, status, res);
+            ev->state = EVMYSQL_STATE_RESULT;
+            ev->result = NULL;
+            ev->status = mysql_store_result_start(&ev->result, ev->handle);
+            _evmysql_store_step(ev);
         }
     }
 }
 
-void _evmysql_store_step(struct evmysql *c, int status, MYSQL_RES *res)
+void _evmysql_store_step(struct evmysql *ev)
 {
-    if (status != 0) 
+    fprintf(stderr, "_evmysql_store_step\n");
+    if (ev->status != 0) 
     {
-        c->state = EVMYSQL_STATE_RESULT;
-        _evmysql_submit_io(c, status);
+        _evmysql_submit_io(ev, NULL);
     }
     else
     {
-        int err = mysql_errno(c->handle);
-        c->state = EVMYSQL_STATE_IDLE;
-        c->query_cb(c, res, err, c->arg);
+        ev->state = EVMYSQL_STATE_IDLE;
+        ev->cb(ev, ev->arg);
+        if (ev->result)
+        {
+            mysql_free_result(ev->result);
+            ev->result = NULL;
+        }
     }
 }
 
-void _evmysql_submit_io(struct evmysql *c, int status)
+void _evmysql_submit_io(struct evmysql *ev, struct event_base *base)
 {
+    fprintf(stderr, "_evmysql_submit_io\n");
     short events = 0;
-    events |= (status & MYSQL_WAIT_READ) ? EV_READ : 0;
-    events |= (status & MYSQL_WAIT_WRITE) ? EV_WRITE : 0;
+    events |= (ev->status & MYSQL_WAIT_READ) ? EV_READ : 0;
+    events |= (ev->status & MYSQL_WAIT_WRITE) ? EV_WRITE : 0;
 
     struct timeval tv,*tvp = NULL;
-    if (status & MYSQL_WAIT_TIMEOUT) {
-        const unsigned int timeout_ms = mysql_get_timeout_value_ms(c->handle);
+    if (ev->status & MYSQL_WAIT_TIMEOUT) {
+        const unsigned int timeout_ms = mysql_get_timeout_value_ms(ev->handle);
         tv.tv_sec = timeout_ms / 1000;
         tv.tv_usec = (timeout_ms % 1000) * 1000;
         tvp = &tv;
     }
-    event_assign(&c->ev, evmysql_get_base(c), mysql_get_socket(c->handle), events, _evmysql_event_cb, c);
-    event_add(&c->ev, tvp);
+    struct event_base *next_base = (base) ? base : evmysql_get_base(ev);
+    event_assign(&ev->ev, next_base, mysql_get_socket(ev->handle), events, _evmysql_event_cb, ev);
+    event_add(&ev->ev, tvp);
 }
 
 void _evmysql_event_cb(evutil_socket_t /*fd*/, short what, void *arg)
 {
+    fprintf(stderr, "_evmysql_event_cb\n");
     struct evmysql *c = (struct evmysql *)arg;
     int wait_status = 0;
 
     wait_status |= (what & EV_READ) ? MYSQL_WAIT_READ : 0;
     wait_status |= (what & EV_WRITE) ? MYSQL_WAIT_WRITE : 0;
     wait_status |= (what & EV_TIMEOUT) ? MYSQL_WAIT_TIMEOUT : 0;
-    if (c->state == EVMYSQL_STATE_CONNECT)
-    {
-        MYSQL *ret = NULL;
-        int status = mysql_real_connect_cont(&ret, c->handle, wait_status);
-        _evmysql_connect_step(c, status, ret);
-    }
-    else if (c->state == EVMYSQL_STATE_QUERY)
+    if (c->state == EVMYSQL_STATE_QUERY)
     {
         int err = 0;
-        int status = mysql_query_cont(&err, c->handle, wait_status);
-        _evmysql_query_step(c, status, err);
+        c->status = mysql_query_cont(&err, c->handle, wait_status);
+        _evmysql_query_step(c, NULL, err);
     }
     else if (c->state == EVMYSQL_STATE_RESULT)
     {
-        MYSQL_RES *res;
-        int status = mysql_store_result_cont(&res, c->handle, wait_status);
-        _evmysql_store_step(c, status, res);
+        c->result = NULL;
+        c->status = mysql_store_result_cont(&c->result, c->handle, wait_status);
+        _evmysql_store_step(c);
+    }
+}
+
+void _evmysql_invoke(struct evmysql *ev)
+{
+    ev->cb(ev, ev->arg);
+    if (ev->result)
+    {
+        mysql_free_result(ev->result);
+        ev->result = NULL;
     }
 }
