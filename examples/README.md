@@ -5,3 +5,5 @@ used:
 
 + [MySQL](mysql) - A really simple logging database with a CLI client and 
 a server connected to MySQL
++ [c-ares](ares) - A hostname to IPv4 resolver that takes each CLI argument 
+as a hostname to resolve
