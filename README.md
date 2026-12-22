@@ -39,7 +39,8 @@ This project is open source, help is always appreciated.
 ### Issues
 
 Bug reports, feature requests, and everything else will be addressed on a 
-case by case basis. Depending on their complexity
+case by case basis, depending on their complexity and the needs of projects 
+that use on them.
 
 ### Pull Requests
 
