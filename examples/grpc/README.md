@@ -13,7 +13,7 @@ flowchart LR
     B["HTTP/gRPC Gateway"]
     C["gRPC Server"]
     A --> |"#lbrace;#quot;name#quot; : #quot;John#quot; #rbrace;"| B --> |HelloRequest| C
-    C -->|HelloReply| B --> |"#lbrace;#quot;message#quot; : #quot;Hello, John!#quot; #rbrace;"| A
+    C --> |HelloReply| B --> |"#lbrace;#quot;message#quot; : #quot;Hello, John!#quot; #rbrace;"| A
 ```
 
 This specific example includes only one gRPC service for the sake of 
