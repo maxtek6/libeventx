@@ -9,10 +9,11 @@ how to pass data between HTTP and gRPC, illustrated by the following:
 
 ```mermaid
 flowchart LR
-    A["HTTP Client"] -->|&lbrace;name&nbsp:&nbspJohn&rbrace;| B["HTTP Gateway"]
-    B -->|HelloRequest| C["gRPC Service"]
-    C --> |HelloReply| B
-    B --> |"{message : hello, John}"| A
+    A["HTTP Client"]
+    B["HTTP/gRPC Gateway"]
+    C["gRPC Server"]
+    A --> |"#lbrace;#quot;name#quot; : #quot;John#quot; #rbrace;"| B --> |HelloRequest| C
+    C -->|HelloReply| B --> |"#lbrace;#quot;message#quot; : #quot;Hello, John!#quot; #rbrace;"| A
 ```
 
 This specific example includes only one gRPC service for the sake of 
