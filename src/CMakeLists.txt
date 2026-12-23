@@ -45,7 +45,6 @@ target_link_libraries(
     PRIVATE eventx_internal_headers
 )
 
-
 add_library(eventx_ares
     STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/evares.c
@@ -55,4 +54,20 @@ target_link_libraries(
     eventx_ares
     PUBLIC eventx_common c-ares::cares
     PRIVATE eventx_internal_headers
+)
+
+file(GLOB_RECURSE GRPC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/grpc*.cpp")
+
+add_library(eventx_grpc
+    STATIC
+    ${GRPC_SOURCES}
+)
+
+target_include_directories(eventx_grpc
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/grpc)
+
+target_link_libraries(
+    eventx_grpc
+    PUBLIC eventx_common gRPC::grpc++ protobuf::libprotobuf
+    PRIVATE eventx_internal_headers eventx_ares
 )

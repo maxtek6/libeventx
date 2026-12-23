@@ -59,7 +59,7 @@ make a proposed extension more attractive.
 ### AI Policy
 
 There is no policy requiring/forbidding AI usage in contributions. Issues 
-reported by humans will prioritized. Pull requests can be made with code 
+reported by humans will be prioritized. Pull requests can be made with code 
 from any original source, but authors will be expected to understand the 
 code they are submitting, as it will be reviewed by a human.
 
