@@ -19,4 +19,5 @@
 # SOFTWARE.
 
 add_subdirectory(ares)
+add_subdirectory(grpc)
 add_subdirectory(mysql)

@@ -9,6 +9,8 @@
         "c-ares",
         "librabbitmq",
         "libmariadb",
+        "grpc",
+        "protobuf",
         "yyjson"
     ]
 }
