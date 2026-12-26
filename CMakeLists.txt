@@ -33,7 +33,7 @@ project(libeventx)
 
 find_package(Libevent CONFIG REQUIRED)
 find_package(c-ares CONFIG REQUIRED)
-find_package(rabbitmq-c CONFIG REQUIRED)
+find_package(Proton CONFIG REQUIRED)
 find_package(unofficial-libmariadb CONFIG REQUIRED)
 find_package(gRPC CONFIG REQUIRED)
 find_package(Protobuf CONFIG REQUIRED)

@@ -7,7 +7,7 @@
     "dependencies": [
         "libevent",
         "c-ares",
-        "librabbitmq",
+        "qpid-proton",
         "libmariadb",
         "grpc",
         "protobuf",

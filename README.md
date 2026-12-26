@@ -5,7 +5,7 @@ C/C++ extensions to use popular open source frameworks with Libevent
 ## About
 
 One of the most difficult aspects of C and C++ development is managing 
-asynchronous IO. There are many solutions that exist for this, but they 
+nonblocking IO. There are many solutions that exist for this, but they 
 are often provided as thin wrappers above the system API. As a result, 
 it is challenging to integrate them with popular open source projects, 
 which either create their own IO wrappers, or provide hooks to hijack 
@@ -21,6 +21,10 @@ The following extensions have been successfully implemented in this project:
 + `mysql` - async event wrapper for `MYSQL` handles and connection pool.
 + `c-ares` - implemented `event_base` driven socket state machine for 
 `ares_channel_t`.
++ `grpc` - added implementation of `EventEngine` interface to process gRCP 
+IO from an `event_base`.
++ `qpid_proton` - created `bufferevent` based `pn_connection_driver_t` to 
+send and receive AMQP 1.0 messages.
 
 ## Usage
 

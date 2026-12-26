@@ -71,3 +71,14 @@ target_link_libraries(
     PUBLIC eventx_common gRPC::grpc++ protobuf::libprotobuf
     PRIVATE eventx_internal_headers eventx_ares
 )
+
+add_library(eventx_proton
+    STATIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/qpid_proton.c
+)
+
+target_link_libraries(
+    eventx_proton
+    PUBLIC eventx_common Proton::core Proton::qpid-proton
+    PRIVATE eventx_internal_headers
+)
