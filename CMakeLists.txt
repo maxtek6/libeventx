@@ -31,6 +31,7 @@ set(CMAKE_TOOLCHAIN_FILE "${VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake" CACHE 
 
 project(libeventx)
 
+find_package(CURL CONFIG REQUIRED)
 find_package(Libevent CONFIG REQUIRED)
 find_package(c-ares CONFIG REQUIRED)
 find_package(Proton CONFIG REQUIRED)

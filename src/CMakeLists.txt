@@ -21,6 +21,13 @@
 add_library(eventx_internal_headers INTERFACE)
 target_include_directories(eventx_internal_headers INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
 
+add_library(eventx_curl STATIC ${CMAKE_CURRENT_SOURCE_DIR}/curl.c)
+target_link_libraries(
+    eventx_curl
+    PUBLIC eventx_common CURL::libcurl
+    PRIVATE eventx_internal_headers
+)
+
 add_library(eventx_mysql 
     STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/mysql.c

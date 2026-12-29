@@ -19,6 +19,7 @@
 # SOFTWARE.
 
 add_subdirectory(ares)
+add_subdirectory(curl)
 add_subdirectory(grpc)
 add_subdirectory(mysql)
 add_subdirectory(proton)
