@@ -6,7 +6,8 @@ AMQP 1.0 send/receive using RabbitMQ and Apache Qpid proton
 
 This example utilizes the AMQP 1.0 layering provided by RabbitMQ to 
 send and receive messages. It uses a shared address in the form of a 
-queue to create a point-to-point messaging system.
+queue to create a point-to-point messaging system. Most of the helpful 
+information will be in [`amqp.c`](amqp.c)
 
 ## Usage
 
