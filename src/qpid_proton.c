@@ -3,7 +3,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include <string.h>
 
 #include <event2/buffer.h>
 #include <event2/event.h>
@@ -11,17 +10,11 @@
 #include <event2/watch.h>
 #include <proton/connection_driver.h>
 
-#define INPUT_HIGH_WATERMARK (64 * 1024)
-#define DRAIN_TIMEOUT_SECONDS 10 /* for a peer that has stopped reading */
-
 enum {
-    EP_STARTED = 1u << 0,  /* first service() has run: transport is bound */
-    EP_BUSY = 1u << 1,     /* inside service(): defer evproton_free() */
-    EP_FREED = 1u << 2,    /* evproton_free() called while busy */
-    EP_EOF = 1u << 3,      /* peer sent EOF; input may still be buffered */
-    EP_BROKEN = 1u << 4,   /* bufferevent failed: output will never drain */
-    EP_DRAINING = 1u << 5, /* drain timeout armed */
-    EP_CLOSED = 1u << 6,   /* close_cb delivered */
+    EP_STARTED = 1u << 0, /* first service() has run: transport is bound */
+    EP_BUSY = 1u << 1,    /* inside service(): defer evproton_free() */
+    EP_FREED = 1u << 2,   /* evproton_free() called while busy */
+    EP_CLOSED = 1u << 3,  /* PN_TRANSPORT_CLOSED delivered */
 };
 
 struct evproton {
@@ -30,9 +23,11 @@ struct evproton {
     struct event *tick_timer;
     struct evwatch *prepare_watch;
     struct evutil_monotonic_timer *clock;
-    evproton_event_cb event_cb;
-    evproton_close_cb close_cb;
+    evproton_cb event_cb;
     void *arg;
+    bufferevent_event_cb bev_event_cb; /* the caller's, with its argument */
+    void *bev_arg;
+    pn_event_t *closed_event; /* PN_TRANSPORT_CLOSED, once taken */
     uint8_t flags;
 };
 
@@ -77,7 +72,7 @@ static bool transfer_output(struct evproton *ep)
     struct evbuffer *output = bufferevent_get_output(ep->bev);
     pn_bytes_t pending;
 
-    if ((ep->flags & EP_BROKEN) || output_length(ep)) return false;
+    if (output_length(ep)) return false;
 
     pending = pn_connection_driver_write_buffer(&ep->driver);
     if (!pending.size) return false;
@@ -89,13 +84,26 @@ static bool transfer_output(struct evproton *ep)
 
 /* ---- Engine ------------------------------------------------------------ */
 
+/* PN_TRANSPORT_CLOSED tells the application it may free the bufferevent, so it
+ * is held back while our last bytes are still queued there. It stays valid only
+ * until Proton is next asked for an event, so none is requested while held. */
 static void dispatch_events(struct evproton *ep)
 {
     pn_event_t *event;
 
-    while (!(ep->flags & EP_FREED) &&
-           (event = pn_connection_driver_next_event(&ep->driver)))
-        ep->event_cb(ep, event, ep->arg);
+    while (!(ep->flags & EP_FREED) && !ep->closed_event &&
+           (event = pn_connection_driver_next_event(&ep->driver))) {
+        if (pn_event_type(event) == PN_TRANSPORT_CLOSED)
+            ep->closed_event = event;
+        else
+            ep->event_cb(ep, event, ep->arg);
+    }
+
+    if (ep->closed_event && !(ep->flags & (EP_FREED | EP_CLOSED)) &&
+        !output_length(ep)) {
+        ep->flags |= EP_CLOSED;
+        ep->event_cb(ep, ep->closed_event, ep->arg);
+    }
 }
 
 /* Monotonic milliseconds; never 0, which Proton treats specially. */
@@ -124,28 +132,21 @@ static void tick(struct evproton *ep)
     evtimer_add(ep->tick_timer, &tv);
 }
 
-/* True once there is nothing left to say and the AMQP exchange is over. */
-static bool exchange_complete(const struct evproton *ep)
-{
-    pn_connection_driver_t *driver = (pn_connection_driver_t *)&ep->driver;
-
-    return pn_connection_driver_write_closed(driver) &&
-           ((ep->flags & EP_BROKEN) || !output_length(ep)) &&
-           ((pn_connection_state(driver->connection) & PN_REMOTE_CLOSED) ||
-            pn_condition_is_set(pn_transport_condition(driver->transport)));
-}
-
-/* Closes Proton's read side when no more input is coming or needed. We do not
- * wait for the peer's EOF: a bufferevent cannot be half closed portably.
- * Returns true if the read side was closed by this call. */
+/* Once both sides have closed (or Proton failed) and our last bytes have left,
+ * closes Proton's read side without waiting for the peer's EOF, so that
+ * PN_TRANSPORT_CLOSED is delivered. Returns true if this call closed it. */
 static bool close_input(struct evproton *ep)
 {
-    bool peer_finished = (ep->flags & EP_EOF) && !input_length(ep);
+    pn_connection_driver_t *driver = &ep->driver;
 
-    if (pn_connection_driver_read_closed(&ep->driver)) return false;
-    if (!peer_finished && !exchange_complete(ep)) return false;
+    if (pn_connection_driver_read_closed(driver) ||
+        !pn_connection_driver_write_closed(driver) || output_length(ep))
+        return false;
+    if (!(pn_connection_state(driver->connection) & PN_REMOTE_CLOSED) &&
+        !pn_condition_is_set(pn_transport_condition(driver->transport)))
+        return false;
 
-    pn_connection_driver_read_close(&ep->driver);
+    pn_connection_driver_read_close(driver);
     return true;
 }
 
@@ -158,28 +159,6 @@ static void destroy(struct evproton *ep)
     if (ep->clock) evutil_monotonic_timer_free(ep->clock);
     pn_connection_driver_destroy(&ep->driver);
     free(ep);
-}
-
-static void start_drain_timeout(struct evproton *ep)
-{
-    struct timeval tv = {DRAIN_TIMEOUT_SECONDS, 0};
-
-    if (ep->flags & EP_DRAINING) return;
-    ep->flags |= EP_DRAINING;
-    bufferevent_set_timeouts(ep->bev, NULL, &tv);
-}
-
-/* Proton is finished; report it once our output has left. */
-static void finish(struct evproton *ep)
-{
-    evtimer_del(ep->tick_timer);
-
-    if (!(ep->flags & EP_BROKEN) && output_length(ep)) {
-        start_drain_timeout(ep);
-    } else if (!(ep->flags & EP_CLOSED)) {
-        ep->flags |= EP_CLOSED;
-        ep->close_cb(ep, ep->arg); /* may free ep: must be last */
-    }
 }
 
 /* Does all pending work: events, input, timers and output. */
@@ -197,14 +176,12 @@ static void service(struct evproton *ep)
         tick(ep);
         progress |= transfer_output(ep);
         progress |= close_input(ep);
-    } while (progress || pn_connection_driver_has_event(&ep->driver));
+    } while (progress || (!ep->closed_event &&
+                          pn_connection_driver_has_event(&ep->driver)));
     ep->flags &= (uint8_t)~EP_BUSY;
     ep->flags |= EP_STARTED;
 
-    if (ep->flags & EP_FREED)
-        destroy(ep);
-    else if (pn_connection_driver_finished(&ep->driver))
-        finish(ep);
+    if (ep->flags & EP_FREED) destroy(ep);
 }
 
 /* ---- libevent callbacks ------------------------------------------------ */
@@ -221,35 +198,13 @@ static void on_write(struct bufferevent *bev, void *arg)
     service(arg);
 }
 
-static void on_error(struct evproton *ep)
-{
-    int error = EVUTIL_SOCKET_ERROR();
-
-    ep->flags |= EP_BROKEN;
-    if (pn_connection_driver_finished(&ep->driver)) return;
-
-    pn_connection_driver_errorf(&ep->driver, "proton:io",
-                                "bufferevent failed: %s",
-                                evutil_socket_error_to_string(error));
-    pn_connection_driver_close(&ep->driver);
-}
-
-static void on_eof(struct evproton *ep)
-{
-    ep->flags |= EP_EOF;
-    start_drain_timeout(ep);
-}
-
+/* Passes events to the caller's callback. Needed only because a bufferevent's
+ * three callbacks share one argument. */
 static void on_bev_event(struct bufferevent *bev, short what, void *arg)
 {
     struct evproton *ep = arg;
-    (void)bev;
 
-    if (what & (BEV_EVENT_ERROR | BEV_EVENT_TIMEOUT))
-        on_error(ep);
-    else if (what & BEV_EVENT_EOF)
-        on_eof(ep);
-    service(ep);
+    ep->bev_event_cb(bev, what, ep->bev_arg); /* may free ep: must be last */
 }
 
 static void on_tick(evutil_socket_t fd, short what, void *arg)
@@ -269,33 +224,33 @@ static void on_prepare(struct evwatch *watch,
     (void)watch;
     (void)info;
 
-    if ((ep->flags & EP_STARTED) && !(ep->flags & EP_CLOSED))
-        transfer_output(ep);
+    if (ep->flags & EP_STARTED) transfer_output(ep);
 }
 
+/* ---- Public API -------------------------------------------------------- */
+
+/* Takes over the read and write callbacks; events still reach the caller. */
 static bool attach(struct evproton *ep)
 {
+    bufferevent_getcb(ep->bev, NULL, NULL, &ep->bev_event_cb, &ep->bev_arg);
     bufferevent_setcb(ep->bev, on_read, on_write, on_bev_event, ep);
     return bufferevent_enable(ep->bev, EV_READ | EV_WRITE) == 0;
 }
 
-/* Leaves writing enabled so that already queued output can still be sent. */
 static void detach(struct evproton *ep)
 {
-    bufferevent_setcb(ep->bev, NULL, NULL, NULL, NULL);
-    bufferevent_disable(ep->bev, EV_READ);
+    bufferevent_setcb(ep->bev, NULL, NULL, ep->bev_event_cb, ep->bev_arg);
 }
 
 struct evproton *evproton_new(struct bufferevent *bev,
-                              evproton_event_cb event_cb,
-                              evproton_close_cb close_cb, void *arg)
+                              evproton_cb event_cb, void *arg)
 {
     struct event_base *base = bufferevent_get_base(bev);
     struct evproton *ep = calloc(1, sizeof(*ep));
 
+    if (!ep) return NULL;
     ep->bev = bev;
     ep->event_cb = event_cb;
-    ep->close_cb = close_cb;
     ep->arg = arg;
 
     if (pn_connection_driver_init(&ep->driver, NULL, NULL) != 0) {

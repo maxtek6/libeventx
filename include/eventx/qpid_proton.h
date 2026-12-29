@@ -12,10 +12,9 @@ extern "C" {
 
 struct evproton;
 
-typedef void (*evproton_event_cb)(struct evproton *ep, pn_event_t *event, void *arg);
-typedef void (*evproton_close_cb)(struct evproton *ep, void *arg);
+typedef void (*evproton_cb)(struct evproton *ep, pn_event_t *event, void *arg);
 
-struct evproton *evproton_new(struct bufferevent *bev, evproton_event_cb event_cb, evproton_close_cb close_cb, void *arg);
+struct evproton *evproton_new(struct bufferevent *bev, evproton_cb event_cb, void *arg);
 
 void evproton_free(struct evproton *ep);
 
