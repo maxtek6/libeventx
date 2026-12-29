@@ -25,6 +25,8 @@ The following extensions have been successfully implemented in this project:
 IO from an `event_base`.
 + `qpid_proton` - created `bufferevent` based `pn_connection_driver_t` to 
 send and receive AMQP 1.0 messages.
++ `cURL` - wrapped `CURLM` to use the `event_base` to drive socket and 
+timeout operations for `CURL` handles.
 
 ## Usage
 
